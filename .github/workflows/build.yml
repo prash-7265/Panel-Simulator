@@ -81,4 +81,38 @@ jobs:
           fi
 
       - name: 9 · Version number and permissions
-        working-d
+        working-directory: ${{ env.PROJ }}
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          echo "=== STEP 9 version and permissions"
+          sed -i "s/versionCode [0-9]*/versionCode ${GITHUB_RUN_NUMBER}/" android/app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"1.0.${GITHUB_RUN_NUMBER}\"/" android/app/build.gradle
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.VIBRATE' "$M" || sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.VIBRATE" />#' "$M"
+          npx cap sync android
+
+      - name: 10 · Build the APK
+        working-directory: ${{ env.PROJ }}/android
+        run: |
+          exec > >(tee -a "$LOG") 2>&1
+          echo "=== STEP 10 gradle build"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/PanelSimulator.apk"
+
+      - name: 11 · Save the APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: PanelSimulator-APK
+          path: PanelSimulator.apk
+
+      - name: 12 · Show the error on the summary page
+        if: failure()
+        run: |
+          if [ ! -f "$LOG" ]; then
+            echo "::error title=Failed in step 1 or 2::The build stopped before step 2 wrote anything."
+            exit 0
+          fi
+          LAST="$(grep '^=== STEP' "$LOG" | tail -n 1 | sed 's/=== //')"
+          MSG="$(grep -v '^=== STEP' "$LOG" | tail -n 25 | sed 's/%/%25/g; s/\r//g' | awk '{printf "%s%%0A", $0}')"
+          echo "::error title=Failed at or after ${LAST}::${MSG}"
